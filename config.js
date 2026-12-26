@@ -48,13 +48,13 @@ window.SQUAD_CONFIG = {
   // Firebase Realtime Database config for LIVE sync across all devices.
   // Leave databaseURL empty "" to run in Local Demo Mode (syncs across browser tabs).
   firebase: {
-    apiKey: "",
-    authDomain: "",
-    databaseURL: "",
-    projectId: "",
-    storageBucket: "",
-    messagingSenderId: "",
-    appId: ""
+    apiKey: "AIzaSyAGxd_HHyN7Cf3hbdVGU5a-3ZYLfMzlSRQ",
+    authDomain: "squadslot.firebaseapp.com",
+    databaseURL: "https://squadslot-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "squadslot",
+    storageBucket: "squadslot.firebasestorage.app",
+    messagingSenderId: "494683916550",
+    appId: "1:494683916550:web:ce5af2e603cbbf4093b687"
   },
 
   // Database root path (change if running multiple squads on one Firebase project)
