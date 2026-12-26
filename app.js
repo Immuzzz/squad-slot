@@ -6,6 +6,7 @@
   const MEMBER_MAP = Object.fromEntries(MEMBERS.map((m) => [m.id, m]));
 
   const LS_ME = "squadslot_me";
+  const LS_ME_LOCKED = "squadslot_me_locked";
   const LS_PIN = "squadslot_pin_ok";
   const LS_STATE = "squadslot_state_v1";
   const LS_NOTIFY = "squadslot_notify";
@@ -26,7 +27,14 @@
   let fbConnected = false;
   let channel = null;
   let meId = localStorage.getItem(LS_ME) || "";
-  if (meId && !MEMBER_MAP[meId]) meId = "";
+  if (meId && !MEMBER_MAP[meId]) {
+    meId = "";
+    localStorage.removeItem(LS_ME);
+    localStorage.removeItem(LS_ME_LOCKED);
+  }
+  let isIdentityLocked = Boolean(meId);
+  let pendingIdentityId = "";
+  let pendingIdentityCallback = null;
 
   // Check-in modal selection state
   let selectedDuration = 60;
@@ -484,14 +492,22 @@
     $("account-label").textContent = CFG.accountLabel || "Shared Account";
 
     const me = MEMBER_MAP[meId];
+    const meBtn = $("me-btn");
+    const meIcon = $("me-icon");
     if (me) {
       $("me-avatar").textContent = me.emoji || me.name[0];
       $("me-avatar").style.background = me.color;
       $("me-name").textContent = me.name;
+      meBtn.classList.add("is-locked");
+      meBtn.title = `Locked to ${me.name} on this device`;
+      meIcon.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
     } else {
       $("me-avatar").textContent = "?";
       $("me-avatar").style.background = "#475569";
       $("me-name").textContent = "Pick Name";
+      meBtn.classList.remove("is-locked");
+      meBtn.title = "Pick your name (one-time choice)";
+      meIcon.innerHTML = "";
     }
 
     const syncPill = $("sync-badge");
@@ -808,8 +824,19 @@
   function closeModal(id) { $(id).classList.add("hidden"); }
 
   function openIdentityModal(onPicked) {
+    if (isIdentityLocked && meId && MEMBER_MAP[meId]) {
+      toast(`Name is locked to ${MEMBER_MAP[meId].name} on this device.`, "info");
+      return;
+    }
+
+    pendingIdentityId = "";
+    pendingIdentityCallback = typeof onPicked === "function" ? onPicked : null;
+    $("identity-grid").classList.remove("hidden");
+    $("identity-desc").classList.remove("hidden");
+    $("identity-confirm").classList.add("hidden");
+
     $("identity-grid").innerHTML = MEMBERS.map((m) => `
-      <button class="identity-card ${m.id === meId ? "selected" : ""}" data-member="${m.id}" type="button">
+      <button class="identity-card" data-member="${m.id}" type="button">
         <span class="member-avatar" style="width:34px;height:34px;border-radius:10px;background:${m.color}">${escapeHtml(m.emoji || m.name[0])}</span>
         <span>${escapeHtml(m.name)}</span>
       </button>
@@ -817,12 +844,17 @@
 
     $("identity-grid").querySelectorAll("[data-member]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        meId = btn.dataset.member;
-        localStorage.setItem(LS_ME, meId);
-        closeModal("identity-modal");
-        render();
-        toast(`Welcome, ${MEMBER_MAP[meId].name}!`, "success");
-        if (typeof onPicked === "function") onPicked();
+        const picked = MEMBER_MAP[btn.dataset.member];
+        if (!picked) return;
+        pendingIdentityId = picked.id;
+        $("identity-confirm-card").innerHTML = `
+          <span class="member-avatar" style="width:40px;height:40px;border-radius:12px;background:${picked.color}">${escapeHtml(picked.emoji || picked.name[0])}</span>
+          <span>${escapeHtml(picked.name)}</span>
+        `;
+        $("identity-confirm-btn").textContent = `Yes, I'm ${picked.name}`;
+        $("identity-grid").classList.add("hidden");
+        $("identity-desc").classList.add("hidden");
+        $("identity-confirm").classList.remove("hidden");
       });
     });
 
@@ -953,7 +985,35 @@
 
   // ---------- Event Wiring ----------
   function bindEvents() {
-    $("me-btn").addEventListener("click", () => openIdentityModal());
+    $("me-btn").addEventListener("click", () => {
+      if (isIdentityLocked && meId && MEMBER_MAP[meId]) {
+        toast(`Name is locked to ${MEMBER_MAP[meId].name} on this device.`, "info");
+        return;
+      }
+      openIdentityModal();
+    });
+
+    $("identity-back-btn").addEventListener("click", () => {
+      pendingIdentityId = "";
+      $("identity-confirm").classList.add("hidden");
+      $("identity-grid").classList.remove("hidden");
+      $("identity-desc").classList.remove("hidden");
+    });
+
+    $("identity-confirm-btn").addEventListener("click", () => {
+      if (!pendingIdentityId || !MEMBER_MAP[pendingIdentityId] || isIdentityLocked) return;
+      meId = pendingIdentityId;
+      isIdentityLocked = true;
+      localStorage.setItem(LS_ME, meId);
+      localStorage.setItem(LS_ME_LOCKED, "1");
+      const cb = pendingIdentityCallback;
+      pendingIdentityId = "";
+      pendingIdentityCallback = null;
+      closeModal("identity-modal");
+      render();
+      toast(`Locked in as ${MEMBER_MAP[meId].name}!`, "success");
+      if (typeof cb === "function") cb();
+    });
     $("sync-badge").addEventListener("click", openSetupModal);
     $("demo-setup-btn").addEventListener("click", openSetupModal);
     $("footer-setup-btn").addEventListener("click", openSetupModal);
@@ -1035,7 +1095,7 @@
     });
     document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
       backdrop.addEventListener("click", (ev) => {
-        if (ev.target === backdrop && backdrop.id !== "pin-modal") {
+        if (ev.target === backdrop && backdrop.id !== "pin-modal" && backdrop.id !== "identity-modal") {
           backdrop.classList.add("hidden");
         }
       });

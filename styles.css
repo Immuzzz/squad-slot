@@ -202,6 +202,48 @@ html, body {
   background: var(--surface-hover);
 }
 
+.me-pill.is-locked {
+  cursor: default;
+  border-color: var(--border);
+}
+
+.me-pill.is-locked:hover {
+  background: var(--surface);
+}
+
+.me-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-dim);
+}
+
+.identity-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.confirm-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid var(--emerald-border);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.confirm-warning {
+  font-size: 0.84rem;
+  color: #fde68a;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
 .avatar-xs {
   width: 24px;
   height: 24px;

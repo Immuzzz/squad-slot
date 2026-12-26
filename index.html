@@ -38,10 +38,10 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
         </button>
 
-        <button id="me-btn" class="me-pill" type="button" title="Switch who you are">
+        <button id="me-btn" class="me-pill" type="button" title="Pick your name (one-time choice)">
           <span id="me-avatar" class="avatar-xs">?</span>
           <span id="me-name">Pick Name</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          <span id="me-icon" class="me-icon" aria-hidden="true"></span>
         </button>
       </div>
     </header>
@@ -158,7 +158,7 @@
     </div>
 
     <footer class="footer">
-      <span>Tap your name once — SquadSlot remembers you on this device.</span>
+      <span>Each device picks one name once — locked permanently on that browser.</span>
       <span class="footer-sep">·</span>
       <button id="footer-setup-btn" class="text-link-btn subtle" type="button">Sync Setup</button>
     </footer>
@@ -169,10 +169,17 @@
     <div class="modal">
       <div class="modal-header">
         <h2 id="identity-title">Who are you?</h2>
-        <button class="icon-btn modal-close" data-close="identity-modal" type="button" aria-label="Close">✕</button>
       </div>
-      <p class="modal-desc">Pick your name so you can check in & out with one tap. You can switch anytime.</p>
+      <p id="identity-desc" class="modal-desc">Choose carefully — you can only pick your name <strong>once</strong> on this device.</p>
       <div id="identity-grid" class="identity-grid"></div>
+      <div id="identity-confirm" class="identity-confirm hidden">
+        <div id="identity-confirm-card" class="confirm-preview"></div>
+        <p class="confirm-warning">This locks your name permanently on this device. You won't be able to switch later.</p>
+        <div class="modal-actions">
+          <button id="identity-back-btn" class="btn btn-ghost" type="button">Back</button>
+          <button id="identity-confirm-btn" class="btn btn-emerald" type="button">Yes, Lock My Name</button>
+        </div>
+      </div>
     </div>
   </div>
 
