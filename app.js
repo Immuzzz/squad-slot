@@ -7,6 +7,7 @@
 
   const LS_ME = "squadslot_me";
   const LS_ME_LOCKED = "squadslot_me_locked";
+  const LS_DEVICE = "squadslot_device_id";
   const LS_PIN = "squadslot_pin_ok";
   const LS_STATE = "squadslot_state_v1";
   const LS_NOTIFY = "squadslot_notify";
@@ -17,7 +18,8 @@
     queue: [],            // [{ userId, joinedAt }]
     history: [],          // [{ id, type, userId, actorId, durationMs, text, ts }]
     stats: {},            // { [userId]: { totalMs, sessions, lastPlayedAt } }
-    nudge: null           // { id, fromId, toId, ts }
+    nudge: null,          // { id, fromId, toId, ts }
+    claimedNames: {}      // { [userId]: { deviceId, claimedAt } }
   };
 
   let state = structuredClone(DEFAULT_STATE);
@@ -26,6 +28,11 @@
   let mode = "local"; // "local" | "firebase"
   let fbConnected = false;
   let channel = null;
+  let deviceId = localStorage.getItem(LS_DEVICE) || "";
+  if (!deviceId) {
+    deviceId = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(LS_DEVICE, deviceId);
+  }
   let meId = localStorage.getItem(LS_ME) || "";
   if (meId && !MEMBER_MAP[meId]) {
     meId = "";
@@ -35,6 +42,7 @@
   let isIdentityLocked = Boolean(meId);
   let pendingIdentityId = "";
   let pendingIdentityCallback = null;
+  let hasSyncedLegacyClaim = false;
 
   // Check-in modal selection state
   let selectedDuration = 60;
@@ -94,6 +102,13 @@
 
   function normalizeState(raw) {
     const s = raw && typeof raw === "object" ? raw : {};
+    const rawClaimed = s.claimedNames && typeof s.claimedNames === "object" ? s.claimedNames : {};
+    const claimedNames = {};
+    Object.keys(rawClaimed).forEach((k) => {
+      if (MEMBER_MAP[k] && rawClaimed[k] && typeof rawClaimed[k] === "object") {
+        claimedNames[k] = rawClaimed[k];
+      }
+    });
     return {
       currentSession: s.currentSession && MEMBER_MAP[s.currentSession.userId] ? s.currentSession : null,
       queue: Array.isArray(s.queue)
@@ -101,7 +116,8 @@
         : [],
       history: Array.isArray(s.history) ? s.history : [],
       stats: s.stats && typeof s.stats === "object" ? s.stats : {},
-      nudge: s.nudge && MEMBER_MAP[s.nudge.fromId] ? s.nudge : null
+      nudge: s.nudge && MEMBER_MAP[s.nudge.fromId] ? s.nudge : null,
+      claimedNames
     };
   }
 
@@ -430,10 +446,85 @@
   }
 
   // ---------- Incoming State Effects ----------
+  function isNameTakenByOther(memberId) {
+    const claim = state.claimedNames && state.claimedNames[memberId];
+    return Boolean(claim && claim.deviceId && claim.deviceId !== deviceId);
+  }
+
+  async function claimIdentity(pickedId) {
+    const picked = MEMBER_MAP[pickedId];
+    if (!picked) return false;
+
+    const res = await mutateState((draft) => {
+      const existing = draft.claimedNames[picked.id];
+      if (existing && existing.deviceId && existing.deviceId !== deviceId) {
+        return { __abort: true, reason: `${picked.name} is already taken by another device!` };
+      }
+      draft.claimedNames[picked.id] = {
+        deviceId,
+        claimedAt: now()
+      };
+      if (!existing) {
+        pushHistory(draft, {
+          type: "queue",
+          userId: picked.id,
+          actorId: picked.id,
+          text: `${picked.name} claimed their name`
+        });
+      }
+      return { ok: true };
+    });
+
+    if (res.__abort) {
+      toast(res.reason || "That name is already taken!", "warn");
+      pendingIdentityId = "";
+      $("identity-confirm").classList.add("hidden");
+      $("identity-grid").classList.remove("hidden");
+      $("identity-desc").classList.remove("hidden");
+      renderIdentityGrid();
+      return false;
+    }
+
+    meId = picked.id;
+    isIdentityLocked = true;
+    localStorage.setItem(LS_ME, meId);
+    localStorage.setItem(LS_ME_LOCKED, "1");
+    return true;
+  }
+
+  function ensureLegacyClaimSynced() {
+    if (hasSyncedLegacyClaim || !isIdentityLocked || !meId || !MEMBER_MAP[meId]) return;
+    hasSyncedLegacyClaim = true;
+    const existing = state.claimedNames && state.claimedNames[meId];
+    if (!existing) {
+      mutateState((draft) => {
+        if (draft.claimedNames[meId]) return { __abort: true };
+        draft.claimedNames[meId] = { deviceId, claimedAt: now() };
+        return { ok: true };
+      });
+    }
+  }
+
   function applyIncomingState(next, fromRemote = true) {
     const prevSession = state.currentSession;
     const nextSession = next.currentSession;
     state = normalizeState(next);
+
+    // Register pre-existing local selection in Firebase once so it locks for everyone
+    ensureLegacyClaimSynced();
+
+    // If identity modal is currently open, refresh taken badges live
+    if (!$("identity-modal").classList.contains("hidden")) {
+      if (pendingIdentityId && isNameTakenByOther(pendingIdentityId)) {
+        const takenName = MEMBER_MAP[pendingIdentityId]?.name || "That name";
+        toast(`${takenName} was just claimed by someone else!`, "warn");
+        pendingIdentityId = "";
+        $("identity-confirm").classList.add("hidden");
+        $("identity-grid").classList.remove("hidden");
+        $("identity-desc").classList.remove("hidden");
+      }
+      renderIdentityGrid();
+    }
 
     // Notify when account becomes FREE and you're #1 in queue
     if (fromRemote && prevSession && !nextSession) {
@@ -823,29 +914,30 @@
   function openModal(id) { $(id).classList.remove("hidden"); }
   function closeModal(id) { $(id).classList.add("hidden"); }
 
-  function openIdentityModal(onPicked) {
-    if (isIdentityLocked && meId && MEMBER_MAP[meId]) {
-      toast(`Name is locked to ${MEMBER_MAP[meId].name} on this device.`, "info");
-      return;
-    }
+  function renderIdentityGrid() {
+    let availableCount = 0;
+    const cardsHtml = MEMBERS.map((m) => {
+      const taken = isNameTakenByOther(m.id);
+      if (!taken) availableCount += 1;
+      return `
+        <button class="identity-card ${taken ? "is-taken" : ""}" data-member="${m.id}" type="button" ${taken ? "disabled" : ""}>
+          <span class="member-avatar" style="width:34px;height:34px;border-radius:10px;background:${m.color}">${escapeHtml(m.emoji || m.name[0])}</span>
+          <span class="identity-card-name">${escapeHtml(m.name)}</span>
+          ${taken ? `<span class="taken-badge">🔒 Taken</span>` : ""}
+        </button>
+      `;
+    }).join("");
 
-    pendingIdentityId = "";
-    pendingIdentityCallback = typeof onPicked === "function" ? onPicked : null;
-    $("identity-grid").classList.remove("hidden");
-    $("identity-desc").classList.remove("hidden");
-    $("identity-confirm").classList.add("hidden");
+    const emptyNotice = availableCount === 0
+      ? `<div class="identity-all-taken">All ${MEMBERS.length} names have been claimed. If you switched phones or cleared browser data, ask the admin to release your name in Firebase.</div>`
+      : "";
 
-    $("identity-grid").innerHTML = MEMBERS.map((m) => `
-      <button class="identity-card" data-member="${m.id}" type="button">
-        <span class="member-avatar" style="width:34px;height:34px;border-radius:10px;background:${m.color}">${escapeHtml(m.emoji || m.name[0])}</span>
-        <span>${escapeHtml(m.name)}</span>
-      </button>
-    `).join("");
+    $("identity-grid").innerHTML = cardsHtml + emptyNotice;
 
-    $("identity-grid").querySelectorAll("[data-member]").forEach((btn) => {
+    $("identity-grid").querySelectorAll("[data-member]:not(:disabled)").forEach((btn) => {
       btn.addEventListener("click", () => {
         const picked = MEMBER_MAP[btn.dataset.member];
-        if (!picked) return;
+        if (!picked || isNameTakenByOther(picked.id)) return;
         pendingIdentityId = picked.id;
         $("identity-confirm-card").innerHTML = `
           <span class="member-avatar" style="width:40px;height:40px;border-radius:12px;background:${picked.color}">${escapeHtml(picked.emoji || picked.name[0])}</span>
@@ -857,7 +949,20 @@
         $("identity-confirm").classList.remove("hidden");
       });
     });
+  }
 
+  function openIdentityModal(onPicked) {
+    if (isIdentityLocked && meId && MEMBER_MAP[meId]) {
+      toast(`Name is locked to ${MEMBER_MAP[meId].name} on this device.`, "info");
+      return;
+    }
+
+    pendingIdentityId = "";
+    pendingIdentityCallback = typeof onPicked === "function" ? onPicked : null;
+    $("identity-grid").classList.remove("hidden");
+    $("identity-desc").classList.remove("hidden");
+    $("identity-confirm").classList.add("hidden");
+    renderIdentityGrid();
     openModal("identity-modal");
   }
 
@@ -1000,12 +1105,13 @@
       $("identity-desc").classList.remove("hidden");
     });
 
-    $("identity-confirm-btn").addEventListener("click", () => {
+    $("identity-confirm-btn").addEventListener("click", async () => {
       if (!pendingIdentityId || !MEMBER_MAP[pendingIdentityId] || isIdentityLocked) return;
-      meId = pendingIdentityId;
-      isIdentityLocked = true;
-      localStorage.setItem(LS_ME, meId);
-      localStorage.setItem(LS_ME_LOCKED, "1");
+      const btn = $("identity-confirm-btn");
+      btn.disabled = true;
+      const ok = await claimIdentity(pendingIdentityId);
+      btn.disabled = false;
+      if (!ok) return;
       const cb = pendingIdentityCallback;
       pendingIdentityId = "";
       pendingIdentityCallback = null;
